@@ -2,6 +2,8 @@
 
 A fast, native Windows 10/11 desktop-wallpaper whiteboard built in Rust with event-driven Direct2D/DirectWrite rendering. DeskBoard pins notes, checklists, tasks, and photos **behind your desktop icons** (`Progman`/`WorkerW` host) — no Electron, no WebView2, no continuous render loop, and zero telemetry.
 
+![DeskBoard Preview](assets/preview.jpg)
+
 ## Why DeskBoard?
 
 Most sticky-note or whiteboard apps float on top of your windows or run inside heavy browser runtimes. DeskBoard attaches directly to the Windows desktop wallpaper layer (`Progman`/`WorkerW`), so your notes and tasks stay on your desktop **behind your icons** and out of the way of your active windows.
