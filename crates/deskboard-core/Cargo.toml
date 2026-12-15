@@ -1,0 +1,27 @@
+[package]
+name = "deskboard-core"
+version = "1.0.0"
+edition = "2021"
+description = "DeskBoard Core - MIT open-source native Windows desktop-wallpaper whiteboard engine"
+authors = []
+license = "MIT"
+rust-version = "1.70"
+
+[features]
+default = []
+pro-ui = []
+
+[lib]
+name = "deskboard_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "deskboard-core"
+path = "src/main.rs"
+
+[dependencies]
+windows = { workspace = true }
+windows-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
