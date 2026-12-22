@@ -21,7 +21,7 @@ use dragdrop::{ClipboardPayload, DragDropManager, DropEvent, WM_DRAGDROP_EVENT};
 use editor::{EditorKind, EditorResult, SearchEntry, SearchTarget};
 use input::{start_hook, Interaction, MouseEvent, MouseKind};
 use model::{Board, BoardHistory, BoardTheme, NoteColor, ResizeEdge, TaskStatus};
-use persistence::{LoadOutcome, SaveState};
+use persistence::SaveState;
 use popup::{PopupAction, PopupTarget, WM_POPUP_ACTION};
 use render::{
     hit_test_archives_scrolled, hit_test_header, hit_test_pin_with, hit_test_task_scrolled,
@@ -451,11 +451,16 @@ impl AppState {
         }
     }
     fn do_save(&mut self) {
-        if let Err(e) = persistence::save_atomic(&self.board_path, &self.board) {
+        if let Err(e) = persistence::save_board(&self.board_path, &self.board) {
             eprintln!("save failed: {}", e);
-        } else {
-            self.save_state.mark_saved();
+            // Keep the change pending and try again shortly.
+            self.save_state.schedule(now_ms(), 0);
+            unsafe {
+                SetTimer(self.board_hwnd, self.save_timer_id, 5_000, None);
+            }
+            return;
         }
+        self.save_state.mark_saved();
         unsafe {
             KillTimer(self.board_hwnd, self.save_timer_id);
         }
@@ -3569,6 +3574,15 @@ impl AppState {
         }
     }
     fn reload_board_from_disk(&mut self) {
+        let opened = match persistence::open_board(&self.board_path) {
+            Ok(opened) => opened,
+            Err(why) => {
+                startup::show_warning(&format!(
+                    "The board could not be reloaded, so nothing was changed.\n\n{why}"
+                ));
+                return;
+            }
+        };
         self.close_options_popup();
         if let Some(ehwnd) = self.editor_hwnd.take() {
             unsafe {
@@ -3590,24 +3604,21 @@ impl AppState {
         self.archive_task_scroll = 0.0;
         self.archive_card_scroll = 0.0;
         self.note_scrolls.clear();
-        match persistence::load(&self.board_path) {
-            LoadOutcome::Loaded(b)
-            | LoadOutcome::MissingDefault(b)
-            | LoadOutcome::InvalidFallback(b, _) => {
-                self.board = b;
-                self.history = BoardHistory::default();
-                self.pomodoro_running = false;
-                self.pomodoro_is_break = false;
-                self.pomodoro_remaining_secs = self.board.pomodoro_work_mins.clamp(1, 180) * 60;
-                self.sync_pomodoro_timer();
-                if let Some(r) = &mut self.renderer {
-                    r.prune_image_cache(&self.board);
-                }
-                let _ = startup::sync_startup_registration(self.board.start_with_windows);
-                self.switch_monitor(self.board.target_monitor.clone());
-                self.trigger_leetcode_fetch(false);
-                self.invalidate();
-            }
+        self.board = opened.board;
+        self.history = BoardHistory::default();
+        self.pomodoro_running = false;
+        self.pomodoro_is_break = false;
+        self.pomodoro_remaining_secs = self.board.pomodoro_work_mins.clamp(1, 180) * 60;
+        self.sync_pomodoro_timer();
+        if let Some(r) = &mut self.renderer {
+            r.prune_image_cache(&self.board);
+        }
+        let _ = startup::sync_startup_registration(self.board.start_with_windows);
+        self.switch_monitor(self.board.target_monitor.clone());
+        self.trigger_leetcode_fetch(false);
+        self.invalidate();
+        if let Some(notice) = opened.notice {
+            startup::show_warning(&notice);
         }
     }
     fn poll_editor(&mut self) {
@@ -4443,6 +4454,10 @@ fn create_board_window(target_monitor: Option<&str>) -> windows::core::Result<HW
 }
 
 fn main() -> windows::core::Result<()> {
+    // Core and Pro share board.json, so only one of them may run at a time.
+    if !startup::claim_instance_or_warn() {
+        return Ok(());
+    }
     #[cfg(debug_assertions)]
     if let Err(error) = std::fs::write(debug_trace_path(), b"") {
         eprintln!("[DEBUG-BOARD-TRACE] log initialization failed: {error}");
@@ -4462,13 +4477,11 @@ fn main() -> windows::core::Result<()> {
         let _ = OleInitialize(None);
     }
     let board_path = persistence::board_path();
-    let board = match persistence::load(&board_path) {
-        LoadOutcome::Loaded(b) => b,
-        LoadOutcome::MissingDefault(b) => b,
-        LoadOutcome::InvalidFallback(b, msg) => {
-            eprintln!("load fallback: {}", msg);
-            b
+    let Some(board) = startup::open_board_or_ask(&board_path) else {
+        unsafe {
+            OleUninitialize();
         }
+        return Ok(());
     };
     // Core attaches to the primary monitor (no Pro monitor selector UI).
     let initial_monitor: Option<String> = None;
@@ -4633,7 +4646,11 @@ fn main() -> windows::core::Result<()> {
             detach_board(hwnd);
             let _ = DestroyWindow(hwnd);
             if app.save_state.is_pending() {
-                let _ = persistence::save_atomic(&app.board_path, &app.board);
+                if let Err(e) = persistence::save_board(&app.board_path, &app.board) {
+                    startup::show_warning(&format!(
+                        "Your latest changes could not be saved.\n\n{e}"
+                    ));
+                }
             }
         }
         OleUninitialize();

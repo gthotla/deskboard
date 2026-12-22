@@ -645,17 +645,25 @@ pub fn shutdown_message_id() -> u32 {
     }
 }
 
-/// Acquire the single-instance mutex. Returns the handle on success; a null
-/// handle (or `ERROR_ALREADY_EXISTS`) means another instance is running.
-pub fn acquire_single_instance_mutex() -> windows::Win32::Foundation::HANDLE {
-    use windows::Win32::Foundation::HANDLE;
+/// Claim the single-instance mutex shared by Core and Pro. Returns `false` if
+/// another instance is running. The handle is deliberately never closed:
+/// Windows releases it when the process exits.
+pub fn claim_single_instance() -> bool {
+    claim_mutex(SINGLE_INSTANCE_MUTEX_NAME)
+}
+
+fn claim_mutex(name: &str) -> bool {
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
+    let name: Vec<u16> = std::ffi::OsStr::new(name)
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
     unsafe {
-        let mut buf: Vec<u16> = std::ffi::OsStr::new(SINGLE_INSTANCE_MUTEX_NAME)
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
-        CreateMutexW(None, false, PCWSTR(buf.as_mut_ptr())).unwrap_or(HANDLE(null_mut()))
+        let created = CreateMutexW(None, false, PCWSTR(name.as_ptr()));
+        // Read before anything else can change the thread's last error.
+        let last_error = GetLastError();
+        created.is_ok() && last_error != ERROR_ALREADY_EXISTS
     }
 }
 
@@ -729,7 +737,7 @@ pub fn is_desktop_visible_at(pt_x: i32, pt_y: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        child_style_for_attachment, classic_wallpaper_host_index, ex_style_for_attachment,
+        child_style_for_attachment, claim_mutex, classic_wallpaper_host_index, ex_style_for_attachment,
         ShellWindow,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -784,5 +792,12 @@ mod tests {
         let non_layered = ex_style_for_attachment(WS_EX_TOOLWINDOW.0 | WS_EX_LAYERED.0, false);
         assert_eq!(non_layered & WS_EX_LAYERED.0, 0);
         assert_ne!(non_layered & WS_EX_NOACTIVATE.0, 0);
+    }
+
+    #[test]
+    fn second_instance_is_refused() {
+        let name = format!(r"Local\DeskBoardTestMutex-{}", std::process::id());
+        assert!(claim_mutex(&name));
+        assert!(!claim_mutex(&name));
     }
 }
