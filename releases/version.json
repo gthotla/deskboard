@@ -1,0 +1,8 @@
+{
+    "version":  "1.0.0",
+    "published_at":  "2026-12-24T19:49:40Z",
+    "release_notes":  "DeskBoard Pro 1.0.0",
+    "installer_url":  "https://github.com/gthotla/deskboard/releases/download/v1.0.0/deskboard-pro-1.0.0.zip",
+    "installer_sha256":  "b021adf38ba2aa100e1dff35ce8cea95e45306246959c4fdb5dfa0823bad5459",
+    "portable_url":  "https://github.com/gthotla/deskboard/releases/download/v1.0.0/deskboard-pro-1.0.0.zip"
+}
